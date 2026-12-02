@@ -25,6 +25,7 @@ npm run dev
 Build frontend statis sekali, lalu jalankan seluruh aplikasi dari satu server FastAPI di `http://127.0.0.1:8000`:
 
 ```bash
+cd i-see-u
 cd web
 npm install
 npm run build
