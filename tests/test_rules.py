@@ -173,6 +173,104 @@ class TestCrimeRuleEvaluator(unittest.TestCase):
         self.assertEqual(len(events), 1)
         self.assertEqual(events[0]["event_type"], "INTRUSION")
 
+    def test_vehicle_theft_slow_movement_preserves_parked_anchor(self):
+        """Kendaraan terparkir yang digeser perlahan (<= tol per frame) tetap memicu THEFT_REMOVAL."""
+        evaluator = CrimeRuleEvaluator(config={
+            "d_theft": 80.0,
+            "motor_static_tolerance": 15.0,
+            "theft_person_proximity": 150.0,
+            "restricted_zones": [],
+        })
+
+        # Parkir stabil selama 4 frame sampling di x=100
+        for sec in range(4):
+            events = evaluator.evaluate(
+                [{"track_id": 5, "class_name": "motorcycle", "bbox": [70, 80, 130, 140], "centroid": (100, 110)}],
+                f"10:00:{sec:02d}",
+            )
+            self.assertEqual(events, [])
+
+        # Bergerak perlahan 10 px per frame (<= 15 px toleransi) selama 9 frame (total +90 px >= 80 px)
+        # Disertai 1 orang jauh (x=600) dan 1 pelaku dekat motor
+        triggered = []
+        for step in range(1, 10):
+            x = 100 + step * 10
+            dets = [
+                {"track_id": 5, "class_name": "motorcycle", "bbox": [x - 30, 80, x + 30, 140], "centroid": (x, 110)},
+                {"track_id": 99, "class_name": "person", "bbox": [580, 300, 620, 400], "centroid": (600, 350)},
+                {"track_id": 12, "class_name": "person", "bbox": [x - 20, 60, x + 20, 150], "centroid": (x, 105)},
+            ]
+            triggered.extend(evaluator.evaluate(dets, f"10:00:{10 + step:02d}"))
+
+        self.assertEqual(len(triggered), 1)
+        self.assertEqual(triggered[0]["event_type"], "THEFT_REMOVAL")
+        self.assertEqual(triggered[0]["target_object"], "motorcycle")
+        self.assertEqual(triggered[0]["target_id"], 5)
+        self.assertEqual(triggered[0]["person_id"], 12)
+
+    def test_vehicle_theft_passing_vehicle_does_not_trigger(self):
+        """Kendaraan yang terus melintas sejak frame awal tidak boleh dianggap dicuri."""
+        evaluator = CrimeRuleEvaluator(config={
+            "d_theft": 80.0,
+            "motor_static_tolerance": 15.0,
+            "restricted_zones": [],
+        })
+
+        all_events = []
+        for step in range(10):
+            x = 100 + step * 30
+            dets = [{"track_id": 7, "class_name": "motorcycle", "bbox": [x - 20, 100, x + 20, 160], "centroid": (x, 130)}]
+            all_events.extend(evaluator.evaluate(dets, f"10:01:{step:02d}"))
+
+        self.assertEqual(all_events, [])
+
+    def test_vehicle_theft_bicycle_and_reanchor_after_repark(self):
+        """Sepeda yang diparkir ulang cukup lama akan memindahkan anchor dan bisa memicu alert baru jika dicuri lagi."""
+        evaluator = CrimeRuleEvaluator(config={
+            "d_theft": 80.0,
+            "motor_static_tolerance": 15.0,
+            "min_parked_frames": 3,
+            "reanchor_static_frames": 4,
+            "theft_cooldown_seconds": 60.0,
+            "restricted_zones": [],
+        })
+
+        # Parkir awal di x=100 selama 3 frame
+        for sec in range(3):
+            self.assertEqual(
+                evaluator.evaluate(
+                    [{"track_id": 21, "class_name": "bicycle", "bbox": [80, 80, 120, 140], "centroid": (100, 110)}],
+                    f"10:02:{sec:02d}",
+                ),
+                [],
+            )
+
+        # Pindah ke x=220 (+120 px >= 80 px) -> alert pertama
+        first_alerts = evaluator.evaluate(
+            [{"track_id": 21, "class_name": "bicycle", "bbox": [200, 80, 240, 140], "centroid": (220, 110)}],
+            "10:02:05",
+        )
+        self.assertEqual(len(first_alerts), 1)
+        self.assertEqual(first_alerts[0]["target_object"], "bicycle")
+
+        # Diam di posisi baru x=220 selama reanchor_static_frames (4 frame)
+        for idx in range(4):
+            self.assertEqual(
+                evaluator.evaluate(
+                    [{"track_id": 21, "class_name": "bicycle", "bbox": [200, 80, 240, 140], "centroid": (220, 110)}],
+                    f"10:02:{10 + idx:02d}",
+                ),
+                [],
+            )
+
+        # Pindah lagi dari x=220 ke x=340 (+120 px >= 80 px) -> alert kedua
+        second_alerts = evaluator.evaluate(
+            [{"track_id": 21, "class_name": "bicycle", "bbox": [320, 80, 360, 140], "centroid": (340, 110)}],
+            "10:02:20",
+        )
+        self.assertEqual(len(second_alerts), 1)
+        self.assertEqual(second_alerts[0]["target_id"], 21)
+
 
 if __name__ == "__main__":
     unittest.main()

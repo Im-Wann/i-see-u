@@ -30,6 +30,10 @@ class CrimeRuleEvaluator:
         "max_mapping_distance": 150.0,
         # Toleransi perpindahan motor (pixel) agar tetap dianggap dalam kondisi diam (statis)
         "motor_static_tolerance": 15.0,
+        # Jumlah minimal frame sampling agar kendaraan dianggap benar-benar terparkir
+        "min_parked_frames": 3,
+        # Jumlah frame diam di posisi baru sebelum jangkar parkir kendaraan dipindahkan
+        "reanchor_static_frames": 10,
         # Batas pertambahan jarak Dtheft (pixel) untuk memicu indikasi pencurian
         "d_theft": 80.0,
         # Jarak maksimum person ke helm/tas untuk dianggap sebagai pembawa/pengambil barang
@@ -158,7 +162,7 @@ class CrimeRuleEvaluator:
                 "centroid": centroid
             }
 
-            if class_name in ("motorcycle", "motorbike", "motor"):
+            if class_name in ("motorcycle", "motorbike", "motor", "bicycle"):
                 motorcycles.append(item_data)
             elif class_name in ("helmet", "backpack", "bag", "helm"):
                 items.append(item_data)
@@ -317,6 +321,7 @@ class CrimeRuleEvaluator:
                         })
 
         # Bagian B: Deteksi pencurian kendaraan itu sendiri (motorcycle/bicycle) yang dipindahkan dari posisi parkir
+        min_parked_frames = int(self.config.get("min_parked_frames", 3))
         for motor in motorcycles:
             m_id = motor["track_id"]
             m_centroid = motor["centroid"]
@@ -327,9 +332,9 @@ class CrimeRuleEvaluator:
             parked_anchor = m_state.get("parked_anchor")
             static_frames = m_state.get("static_frames", 0)
 
-            # Jika kendaraan sebelumnya sudah terparkir statis (>= 3 frame sampling)
+            # Jika kendaraan sebelumnya sudah terparkir statis (>= min_parked_frames frame sampling)
             # lalu berpindah posisi melebihi ambang batas d_theft
-            if parked_anchor and static_frames >= 3:
+            if parked_anchor and static_frames >= min_parked_frames:
                 displacement = self._calculate_distance(m_centroid, parked_anchor)
                 if displacement >= d_theft:
                     alert_key = ("THEFT_REMOVAL", m_id)
@@ -337,12 +342,12 @@ class CrimeRuleEvaluator:
                     if last_alert is None or (current_time - last_alert) >= cooldown:
                         self.alert_history[alert_key] = current_time
 
-                        # Cari person terdekat jika ada di sekitar kendaraan
+                        # Cari person terdekat dalam radius kedekatan kendaraan
                         related_person_id = -1
                         min_p_dist = float("inf")
                         for p in persons:
                             p_dist = self._calculate_distance(p["centroid"], m_centroid)
-                            if p_dist < min_p_dist:
+                            if p_dist <= person_proximity_limit and p_dist < min_p_dist:
                                 min_p_dist = p_dist
                                 related_person_id = p["track_id"]
 
@@ -511,6 +516,8 @@ class CrimeRuleEvaluator:
         serta menyimpan anchor posisi parkirnya.
         """
         tol = self.config.get("motor_static_tolerance", 15.0)
+        min_parked_frames = int(self.config.get("min_parked_frames", 3))
+        reanchor_static_frames = int(self.config.get("reanchor_static_frames", 10))
 
         for motor in motorcycles:
             m_id = motor["track_id"]
@@ -521,6 +528,8 @@ class CrimeRuleEvaluator:
                     "last_centroid": curr_centroid,
                     "parked_anchor": curr_centroid,
                     "static_frames": 1,
+                    "reanchor_centroid": None,
+                    "reanchor_frames": 0,
                     "is_static": True,
                     "last_time": current_time
                 }
@@ -532,19 +541,47 @@ class CrimeRuleEvaluator:
 
                 parked_anchor = prev_info.get("parked_anchor", curr_centroid)
                 static_frames = prev_info.get("static_frames", 1)
+                reanchor_centroid = prev_info.get("reanchor_centroid")
+                reanchor_frames = prev_info.get("reanchor_frames", 0)
 
                 dist_from_anchor = self._calculate_distance(curr_centroid, parked_anchor)
-                if dist_from_anchor <= tol:
+                if static_frames < min_parked_frames:
+                    if dist_from_anchor <= tol:
+                        static_frames += 1
+                    else:
+                        parked_anchor = curr_centroid
+                        static_frames = 1
+                    reanchor_centroid = None
+                    reanchor_frames = 0
+                elif dist_from_anchor <= tol:
                     static_frames += 1
+                    reanchor_centroid = None
+                    reanchor_frames = 0
                 elif is_static:
-                    # Jika motor berpindah lalu diam di posisi parkir baru
-                    parked_anchor = curr_centroid
-                    static_frames = 1
+                    # Pertahankan parked_anchor saat kendaraan bergerak perlahan;
+                    # pindahkan anchor hanya jika kendaraan diam cukup lama di posisi parkir baru.
+                    if reanchor_centroid is not None and self._calculate_distance(curr_centroid, reanchor_centroid) <= tol:
+                        reanchor_frames += 1
+                    else:
+                        reanchor_centroid = curr_centroid
+                        reanchor_frames = 1
+
+                    if reanchor_frames >= reanchor_static_frames:
+                        parked_anchor = reanchor_centroid
+                        static_frames = reanchor_frames
+                        reanchor_centroid = None
+                        reanchor_frames = 0
+                        self.alert_history.pop(("THEFT_REMOVAL", m_id), None)
+                else:
+                    reanchor_centroid = None
+                    reanchor_frames = 0
 
                 self.motor_state[m_id] = {
                     "last_centroid": curr_centroid,
                     "parked_anchor": parked_anchor,
                     "static_frames": static_frames,
+                    "reanchor_centroid": reanchor_centroid,
+                    "reanchor_frames": reanchor_frames,
                     "is_static": is_static,
                     "last_time": current_time
                 }

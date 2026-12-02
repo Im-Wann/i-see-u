@@ -7,8 +7,11 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import cv2
+import numpy as np
 import main
 from reporter import IncidentReporter
+import streamer
 from tests.mock_data import MOCK_FRAME, MOCK_INCIDENT
 
 
@@ -276,6 +279,68 @@ class TestUpdateCheckerAndSelfUpdate(unittest.TestCase):
                 return_value={"latest_version": "0.2.0", "release_url": "https://example.com"},
             ), patch("main.subprocess.run", return_value=SimpleNamespace(returncode=1)):
                 self.assertEqual(main.run_self_update(), 1)
+
+
+class TestStreamerMotionGating(unittest.TestCase):
+    def _run_synthetic_stream(self, frames: list[np.ndarray], fps: float = 30.0, sample_fps: int = 3):
+        class FakeCap:
+            def __init__(self):
+                self._idx = 0
+
+            def isOpened(self):
+                return True
+
+            def get(self, prop):
+                if prop == cv2.CAP_PROP_FPS:
+                    return fps
+                return 0.0
+
+            def read(self):
+                if self._idx >= len(frames):
+                    return False, None
+                frame = frames[self._idx]
+                self._idx += 1
+                return True, frame
+
+            def release(self):
+                pass
+
+        with patch("streamer.cv2.VideoCapture", return_value=FakeCap()):
+            return list(streamer.stream_frames("synthetic.mp4", sample_fps=sample_fps))
+
+    def test_static_gradual_and_cumulative_motion(self):
+        # Frame 100x100 (= 10.000 piksel). 1% = 100 piksel, 0.5% = 50 piksel.
+        base = np.zeros((100, 100, 3), dtype=np.uint8)
+
+        # 1. Frame statis: hanya frame pertama (idx=0) yang has_motion=True
+        static_frames = [base.copy() for _ in range(31)]
+        static_out = self._run_synthetic_stream(static_frames, fps=30.0, sample_fps=3)
+        self.assertEqual([item[0] for item in static_out], [0, 10, 20, 30])
+        self.assertEqual([item[3] for item in static_out], [True, False, False, False])
+
+        # 2. Gerakan bertahap antar 10 frame mentah (tiap frame berubah 10 piksel = 0.1%,
+        #    sehingga antar frame tersampel berubah 100 piksel = 1.0% >= 0.5%)
+        gradual_frames = []
+        for i in range(21):
+            f = base.copy()
+            if i > 0:
+                cols = min(10, i)
+                rows = (i * 10) // 10
+                f[:rows, :10] = 255
+            gradual_frames.append(f)
+        gradual_out = self._run_synthetic_stream(gradual_frames, fps=30.0, sample_fps=3)
+        self.assertTrue(gradual_out[0][3])
+        self.assertTrue(gradual_out[1][3])  # idx=10: 100 piksel berubah dibanding idx=0
+        self.assertTrue(gradual_out[2][3])  # idx=20: 100 piksel baru dibanding idx=10
+
+        # 3. Gerakan lambat kumulatif antar beberapa frame tersampel:
+        #    idx=0: 0 piksel; idx=10: 30 piksel (0.3% < 0.5% -> False, baseline tetap idx=0);
+        #    idx=20: 60 piksel (0.6% >= 0.5% -> True karena baseline tidak di-reset pada idx=10)
+        cumulative_frames = [base.copy() for _ in range(21)]
+        cumulative_frames[10][:3, :10] = 255
+        cumulative_frames[20][:6, :10] = 255
+        cumulative_out = self._run_synthetic_stream(cumulative_frames, fps=30.0, sample_fps=3)
+        self.assertEqual([item[3] for item in cumulative_out], [True, False, True])
 
 
 if __name__ == "__main__":
