@@ -135,6 +135,50 @@ class TestStandaloneHtmlReport(unittest.TestCase):
             self.assertIn('id="videoStatus"', html_content)
             self.assertIn("data:image/jpeg;base64,", html_content)
 
+    def test_report_html_indonesian_event_labels_and_five_second_preroll(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            reporter = IncidentReporter(output_dir=tmpdir, total_frames=3)
+            reporter.record_incident(MOCK_INCIDENT, MOCK_FRAME)
+            reporter.record_incident(
+                {
+                    "timestamp": "00:00:03",
+                    "event_type": "LOITERING",
+                    "target_object": "person",
+                    "target_id": None,
+                    "person_id": 5,
+                    "bbox_highlight": [10, 20, 30, 40],
+                },
+                MOCK_FRAME,
+            )
+            reporter.record_incident(
+                {
+                    "timestamp": "00:01:38",
+                    "event_type": "INTRUSION",
+                    "target_object": "person",
+                    "target_id": None,
+                    "person_id": 8,
+                    "bbox_highlight": [10, 20, 30, 40],
+                },
+                MOCK_FRAME,
+            )
+            reporter.finish_summary()
+
+            with open(os.path.join(tmpdir, "report.html"), "r", encoding="utf-8") as f:
+                html_content = f.read()
+
+            self.assertIn("Indikasi Pencurian", html_content)
+            self.assertIn("seekVideo(8040, this.dataset.videoUri)", html_content)
+            self.assertIn("Mondar-Mandir Mencurigakan", html_content)
+            self.assertIn("seekVideo(0, this.dataset.videoUri)", html_content)
+            self.assertIn("Penyusupan Area Terlarang", html_content)
+            self.assertIn("seekVideo(93, this.dataset.videoUri)", html_content)
+
+            with open(os.path.join(tmpdir, "incidents.csv"), "r", encoding="utf-8") as f:
+                csv_content = f.read()
+            self.assertIn("THEFT_REMOVAL", csv_content)
+            self.assertIn("LOITERING", csv_content)
+            self.assertIn("INTRUSION", csv_content)
+
 
 class TestUpdateCheckerAndSelfUpdate(unittest.TestCase):
     def test_parse_and_compare_versions(self):

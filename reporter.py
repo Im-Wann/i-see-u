@@ -10,6 +10,14 @@ import cv2
 from tqdm import tqdm
 
 class IncidentReporter:
+    SEEK_PREROLL_SECONDS = 5
+    EVENT_TYPE_LABELS = {
+        "THEFT_REMOVAL": "Indikasi Pencurian",
+        "LOITERING": "Mondar-Mandir Mencurigakan",
+        "INTRUSION": "Penyusupan Area Terlarang",
+        "UNKNOWN": "Tidak Diketahui",
+    }
+
     def __init__(self, output_dir: str = "./hasil_scan", total_frames: int = 0, video_sources: list[str] | None = None):
         self.output_dir = output_dir
         self.snapshots_dir = os.path.join(output_dir, "snapshots")
@@ -45,6 +53,10 @@ class IncidentReporter:
         if not video_path:
             return None
         return Path(os.path.abspath(video_path)).as_uri()
+
+    @classmethod
+    def _format_event_label(cls, event_type: str) -> str:
+        return cls.EVENT_TYPE_LABELS.get(event_type, event_type)
 
     @staticmethod
     def _encode_snapshot_data_uri(snapshot_path: str) -> str | None:
@@ -173,12 +185,17 @@ class IncidentReporter:
             elif len(parts) == 2:
                 seconds = int(parts[0]) * 60 + float(parts[1])
 
+            seek_seconds = max(0, seconds - self.SEEK_PREROLL_SECONDS)
+            if isinstance(seek_seconds, float) and seek_seconds.is_integer():
+                seek_seconds = int(seek_seconds)
+
             img_src = inc.get("snapshot_src") or inc["snapshot_path"]
             video_uri_attr = html.escape(inc.get("video_uri") or "", quote=True)
+            event_label = html.escape(self._format_event_label(inc["event_type"]))
             rows_html += f"""
-            <tr class="border-b hover:bg-gray-100 cursor-pointer transition" data-video-uri="{video_uri_attr}" onclick="seekVideo({seconds}, this.dataset.videoUri)">
+            <tr class="border-b hover:bg-gray-100 cursor-pointer transition" title="Klik untuk memutar 5 detik sebelum kejadian" data-video-uri="{video_uri_attr}" onclick="seekVideo({seek_seconds}, this.dataset.videoUri)">
                 <td class="py-3 px-4 font-mono text-sm text-red-600 font-bold">{inc['timestamp']}</td>
-                <td class="py-3 px-4 font-semibold text-gray-800">{inc['event_type']}</td>
+                <td class="py-3 px-4 font-semibold text-gray-800">{event_label}</td>
                 <td class="py-3 px-4 text-gray-600">{inc['target_object']} (ID: {inc['target_id']})</td>
                 <td class="py-3 px-4 text-gray-600">Person ID: {inc['person_id']}</td>
                 <td class="py-3 px-4">
@@ -342,11 +359,12 @@ class IncidentReporter:
         }});
 
         function seekVideo(seconds, targetUri) {{
+            const targetTime = Math.max(0, Number(seconds) || 0);
             if (!isManualVideo && targetUri && targetUri !== currentAutoUri) {{
                 loadAutoVideo(targetUri);
                 const onLoaded = function() {{
                     videoPlayer.removeEventListener('loadedmetadata', onLoaded);
-                    videoPlayer.currentTime = seconds;
+                    videoPlayer.currentTime = targetTime;
                     videoPlayer.play();
                 }};
                 videoPlayer.addEventListener('loadedmetadata', onLoaded);
@@ -360,12 +378,12 @@ class IncidentReporter:
             }}
 
             if (videoPlayer.readyState >= 1) {{
-                videoPlayer.currentTime = seconds;
+                videoPlayer.currentTime = targetTime;
                 videoPlayer.play();
             }} else {{
                 const onLoaded = function() {{
                     videoPlayer.removeEventListener('loadedmetadata', onLoaded);
-                    videoPlayer.currentTime = seconds;
+                    videoPlayer.currentTime = targetTime;
                     videoPlayer.play();
                 }};
                 videoPlayer.addEventListener('loadedmetadata', onLoaded);
