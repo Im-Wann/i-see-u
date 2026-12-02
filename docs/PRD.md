@@ -1,71 +1,81 @@
 # Product Requirement Document (PRD)
-# TheftTrace AI (i-see-u) - CCTV Theft & Anomaly Event Indexer
+# i-see-u — Sistem Penyaring Rekaman CCTV (Offline CCTV Footage Filter)
 
 ## 1. Overview & Goal
-Sistem command-line interface (CLI) berbasis computer vision untuk memindai berkas rekaman video CCTV berdurasi panjang secara offline/batch. Sistem mendeteksi indikasi kejahatan pencurian dan anomali (pencurian kendaraan/barang, pemindahan helm, loitering/mondar-mandir mencurigakan, dan penyusupan area terlarang/intrusion), mengindeks timestamp kejadian (`HH:MM:SS`), serta menyimpan citra bukti snapshot secara otomatis.
+**i-see-u** adalah sistem *command-line interface* (CLI) berbasis *Computer Vision* untuk **menyaring rekaman video CCTV berdurasi panjang secara offline/batch**. Sistem memindai rekaman secara otomatis untuk menyaring momen-momen yang berpotensi penting — seperti pemindahan kendaraan/barang (`THEFT_REMOVAL`), aktivitas mondar-mandir dalam durasi lama (`LOITERING`), dan pelanggaran area terlarang (`INTRUSION`) — lalu menghasilkan daftar waktu kejadian (`HH:MM:SS`), bukti snapshot, dan laporan HTML interaktif.
 
-**Tujuan:** Mengeliminasi peninjauan manual video rekaman berjam-jam dengan mengekstrak menit-menit kritis terjadinya tindak kejahatan secara terstruktur, cepat, dan hemat sumber daya komputasi.
+**Peran Sistem (*Decision-Support / Pre-Screening*):**
+Berawal dari kebutuhan meninjau rekaman CCTV berjam-jam hingga berhari-hari secara cepat, **i-see-u** diposisikan sebagai **alat bantu penyaringan awal (*pre-screening tool*)**, bukan penentu hukum otomatis antara pemilik sah dan pelaku kejahatan. Sistem mempersempit ratusan ribu frame rekaman menjadi daftar titik waktu kritis agar pengguna dapat melakukan verifikasi visual dalam hitungan detik.
 
 ---
 
-## 2. Scope & Target Deteksi
+## 2. Scope & Target Penyaringan
 
 ### In-Scope (MVP)
-- **Zero-Wait Ingestion:** Pembacaan berkas langsung secara sequential stream via OpenCV dari disk tanpa duplikasi file ke memori (RAM konstan ~6 MB per frame).
-- **Batch / Segment Support:** Mendukung pemrosesan satu berkas video (`--video`) maupun folder rekaman bersegmen (`--input-dir`).
-- **Motion Pre-filtering (Gating):** Evaluasi perbedaan piksel (frame differencing) untuk melewati frame statis/kosong tanpa memicu inferensi model AI (efisiensi 70-80% pada rekaman malam).
-- **Frame Sampling:** Pemrosesan 2–4 FPS dari video sumber 25-30 FPS.
-- **Deteksi Objek Multi-Kelas:** Mendeteksi `person`, `motorcycle`, `car`, `bicycle`, `helmet`, dan `backpack` menggunakan YOLO.
-- **Pelacakan Multi-Objek:** Mempertahankan identitas konsisten menggunakan ByteTrack bawaan Ultralytics.
-- **Mesin Aturan Anomali (Multi-Rule Crime Engine):**
-  1. *Theft / Removal of Property:* Pemindahan helm, motor, sepeda, atau tas dari posisi awal oleh orang yang menjauh.
-  2. *Suspicious Loitering:* Seseorang berdiam/berputar-putar di area pantauan melampaui batas waktu wajar.
-  3. *Zone Intrusion:* Seseorang memasuki batas polygon terlarang pada jam operasional tertentu.
-- **Live Output Streaming & Interactive HTML Report:** Pencatatan langsung per insiden ke `incidents.csv`, terminal, penyimpanan snapshot `.jpg`, serta pembuatan berkas **`report.html` (Dashboard Interaktif berbasis Tailwind CSS)** yang memungkinkan pengguna mengeklik timestamp untuk langsung melompat (*seek & play*) ke detik kejadian pada pemutar video lokal.
-- **Live Progress Reporting:** Indikator visual progres (`tqdm`) dengan persentase, FPS pemrosesan, dan estimasi selesai (ETA).
+- **Zero-Wait Sequential Ingestion (`streamer.py`):** Pembacaan berkas video secara langsung dan bertahap dari disk via OpenCV (`cv2.VideoCapture`) tanpa memuat seluruh video ke memori.
+- **Input CLI Fleksibel (`main.py`):** Mendukung argumen posisional (`i-see-u <video_atau_folder>`) maupun flag kompatibilitas lama (`--video`, `--input-dir`), untuk format `.mp4`, `.avi`, `.mkv`, dan `.mov`.
+- **Cheap Motion Gating (`streamer.py`):** Evaluasi perbedaan piksel grayscale (`cv2.absdiff`, ambang perubahan piksel $\ge 1\%$) untuk melewati frame statis/kosong tanpa memicu inferensi model AI.
+- **Frame Sampling:** Pengambilan sampel frame berkala (default `3 FPS`, dapat diatur melalui `--fps`).
+- **Deteksi Objek Multi-Kelas Pretrained COCO (`tracker.py`):** Mendeteksi entitas area parkir yang tersedia pada bobot *pretrained* `YOLOv8n` (`yolov8n.pt`, tersimpan otomatis di `~/.cache/i-see-u/yolov8n.pt`): `person`, `motorcycle`, `car`, `bicycle`, dan `backpack`.
+- **Pelacakan Multi-Objek (`tracker.py`):** Mempertahankan konsistensi identitas objek antar-frame (`track_id`) menggunakan ByteTrack bawaan Ultralytics (`persist=True`).
+- **Mesin Aturan Spasial-Temporal (`rules.py`):**
+  1. **Pemindahan Aset / Kendaraan (`THEFT_REMOVAL`):** Perpindahan tas tertambat bersama orang atau perpindahan kendaraan yang sebelumnya terparkir statis (ditampilkan di HTML sebagai **Indikasi Pencurian**).
+  2. **Aktivitas Mondar-Mandir (`LOITERING`):** Seseorang bertahan di area sempit melampaui ambang waktu tertentu (ditampilkan di HTML sebagai **Mondar-Mandir Mencurigakan**).
+  3. **Penyusupan Area Terlarang (`INTRUSION`):** Seseorang memasuki batas polygon sensitif pada rentang jam terlarang (ditampilkan di HTML sebagai **Penyusupan Area Terlarang**).
+  4. **Deduplikasi & Pembersihan State:** Mekanisme *cooldown* (default `60` detik per kejadian/ID) serta *TTL cleaner* (`20` detik) agar memori tetap stabil.
+- **Pelaporan Real-Time & Dashboard HTML Mandiri (`reporter.py`):**
+  - Menyimpan hasil secara default ke `~/Downloads/hasil_scan/` (dapat diubah melalui `-o`/`--output`).
+  - Penulisan `incidents.csv` seketika (*immediate flush*) per kejadian dan penyimpanan `snapshots/*.jpg` dengan penanda kotak (*bounding box*) merah.
+  - Pembuatan `report.html` mandiri berbasis Tailwind CSS: gambar snapshot disematkan sebagai Base64, video lokal yang dipindai dimuat otomatis via `file:///` (dengan pemilih berkas manual sebagai cadangan), label jenis kejadian berbahasa Indonesia, serta **pre-roll mundur 5 detik** saat baris kejadian diklik.
+- **Progress Terminal & Update Checker:** Progress bar visual (`tqdm`) dengan kecepatan frame dan ETA, serta pengecekan rilis otomatis ke GitHub Releases (`--update`, `--no-update-check`).
 
 ### Out-of-Scope
-- Antarmuka GUI atau web dashboard.
-- Pengenalan wajah (Face Recognition) dan plat nomor kendaraan (ANPR).
-- Integrasi alarm fisik/sirine perangkat keras.
-- Kamera bergerak (PTZ auto-pan).
+- Deteksi `helmet` maupun kelas objek khusus non-COCO (membutuhkan *fine-tuning* model pada tahap pengembangan selanjutnya).
+- Klasifikasi otomatis pemilik sah vs pencuri, pengenalan wajah (*Face Recognition*), dan pengenalan plat nomor (*ANPR*).
+- Antarmuka web server penuh atau aplikasi GUI desktop (direncanakan untuk pengembangan lanjutan).
+- Integrasi alarm fisik/sirine perangkat keras dan kontrol kamera bergerak (PTZ *auto-pan*).
 
 ---
 
-## 3. Invariants & Detection Logic
+## 3. Logika & Aturan Penyaringan (`rules.py`)
 
-Sistem menegakkan 4 invarian deteksi:
+Modul evaluasi menerapkan empat mekanisme utama pada data deteksi per frame:
 
-1. **Property Anchor Invariant (Kondisi Terikat):**
-   Objek properti (helm/tas) yang berjarak dekat dengan motor atau berada di posisi statis selama $\ge N$ frame dianggap sebagai aset tertambat:
-   $$\text{Distance}(C_{\text{property}}, C_{\text{anchor}}) \le D_{\text{park}}$$
+1. **Object Mapping (Penambatan Properti):**
+   Objek `backpack` yang berada di dekat `motorcycle` atau `bicycle` saat kendaraan berstatus statis (perpindahan antar-frame $\le 15\text{ px}$) dalam jarak $\le D_{\text{map}}$ ($150\text{ px}$) ditautkan ke kendaraan tersebut sebagai aset tertambat:
+   $$\text{Distance}(C_{\text{item}}, C_{\text{vehicle}}) \le 150\text{ px}$$
 
-2. **Authorized Departure Invariant (Pelepasan Sah):**
-   Jika properti dipindahkan, tetapi `person` menaiki kendaraan dan kendaraan bergerak bersama orang tersebut dalam jendela toleransi ($T_{\text{grace}}$), status dinyatakan normal/valid (bukan insiden).
+2. **Asset & Vehicle Displacement (`THEFT_REMOVAL`):**
+   Kejadian ditandai untuk ditinjau pengguna apabila memenuhi salah satu kondisi berikut (dengan *cooldown* `60` detik per ID target):
+   - *Pemindahan Properti:* `backpack` yang tertambat pada kendaraan statis menjauh $\ge D_{\text{theft}}$ ($80\text{ px}$) dari posisi referensi kendaraan dan terdapat `person` di sekitarnya ($\le 150\text{ px}$) yang turut menjauh dari kendaraan.
+   - *Pemindahan Kendaraan:* `motorcycle` atau `bicycle` yang telah terdeteksi parkir statis minimal $3$ frame sampling berpindah posisi $\ge D_{\text{theft}}$ ($80\text{ px}$) dari titik parkir awalnya.
 
-3. **Theft Removal Invariant (Pencurian Properti):**
-   Kejadian dicatat sebagai insiden pencurian jika properti berpindah bersama orang, aset asal tertinggal statis, dan orang tersebut menjauh melebihi radius aman ($R_{\text{safe}}$) setelah melewati batas waktu toleransi ($T_{\text{grace}} \approx 5\text{--}10\text{ detik}$).
+3. **Suspicious Loitering (`LOITERING`):**
+   `person` bertahan dalam radius toleransi $\le 40\text{ px}$ dari titik jangkarnya selama durasi $\ge T_{\text{loiter}}$ ($30\text{ detik}$), dengan *cooldown* `60` detik per `person_id`.
 
-4. **Loitering & Intrusion Invariants (Gelagat & Penyusupan):**
-   - *Loitering:* `person` berada di area pantauan statis selama durasi $> T_{\text{loiter}}$ (misal: $> 45\text{ detik}$) dengan perpindahan koordinat minimal.
-   - *Intrusion:* Bounding box `person` memotong polygon zona sensitif pada rentang jam terlarang.
+4. **Zone Intrusion (`INTRUSION`) & State Maintenance:**
+   - *Intrusion:* Titik tengah (`centroid`) `person` berada di dalam polygon zona terlarang pada rentang jam terlarang yang dikonfigurasi (default `22:00:00`–`05:00:00`), dengan *cooldown* `60` detik.
+   - *TTL Cleaner:* Menghapus state objek yang tidak lagi terlihat melewati batas `ttl_seconds` ($20\text{ detik}$) untuk mencegah pembengkakan memori pada video berdurasi panjang.
 
 ---
 
 ## 4. Pipeline Architecture & Modular Boundary
 
 ```text
-[Paket 2: Video Streamer] (Zaza)
-      │ Mengeluarkan: (frame_idx, timestamp_sec, frame_bgr)
+[Paket 1: CLI & Orchestrator] (main.py)
+      │ Mengatur argumen, validasi sumber video, cache model & update checker
       ▼
-[Paket 3: Detection & Tracking] (Ita)
-      │ Mengeluarkan: List[TrackObject(id, cls, bbox, centroid)]
+[Paket 2: Video Streamer] (streamer.py)
+      │ Mengeluarkan: (frame_idx, timestamp_str, frame_bgr, has_motion)
       ▼
-[Paket 4: Spatial & Crime Rules] (Yeskiel)
-      │ Mengeluarkan: IncidentEvent(timestamp, type, target_id, person_id, frame)
+[Paket 3: Detection & Tracking] (tracker.py)
+      │ Mengeluarkan: List[{track_id, class_name, bbox, centroid}]
       ▼
-[Paket 5: Storage & Reporting] (Temi)
-      │ Menghasilkan: incidents.csv, snapshots/*.jpg, progress console
+[Paket 4: Spatial & Filtering Rules] (rules.py)
+      │ Mengeluarkan: List[{timestamp, event_type, target_object, target_id, person_id, bbox_highlight}]
+      ▼
+[Paket 5: Storage & Reporting] (reporter.py)
+      │ Menghasilkan: incidents.csv, snapshots/*.jpg, report.html, & ringkasan terminal
 ```
 
 ---
@@ -74,47 +84,63 @@ Sistem menegakkan 4 invarian deteksi:
 
 | ID | Modul | Deskripsi |
 | :--- | :--- | :--- |
-| **FR-01** | CLI & Orchestrator | File `main.py` menggabungkan modul Paket 2, 3, 4, dan 5 ke dalam pipeline sekuensial. |
-| **FR-02** | Paket 2 (Streamer) | Stream video zero-copy dengan memori konstan, frame sampling, dan deteksi motion differencing. |
-| **FR-03** | Paket 3 (Tracker) | Inferensi YOLO + ByteTrack menghasilkan track ID konsisten per entitas target. |
-| **FR-04** | Paket 4 (Rules) | Evaluasi spasial-temporal untuk mendeteksi pencurian barang, mondar-mandir, dan pelanggaran zona. |
-| **FR-05** | Paket 5 (Reporter) | Penyimpanan snapshot bukti visual dan penulisan berkas CSV real-time tanpa delay. |
-| **FR-06** | Integrasi | Deduplikasi kejadian agar satu insiden yang sedang berlangsung tidak dicatat berulang kali. |
+| **FR-01** | CLI & Orchestrator (`main.py`) | Menyediakan CLI `i-see-u` / `iseeu` dengan argumen posisional & legacy, resolusi cache model/output, serta integrasi pipeline berurutan dengan penanganan interupsi (`Ctrl+C`). |
+| **FR-02** | Video Streamer (`streamer.py`) | Membaca stream video sekuensial hemat memori, melakukan sampling FPS, menghitung stempel waktu `HH:MM:SS`, dan melakukan *cheap motion gating*. |
+| **FR-03** | Detection & Tracking (`tracker.py`) | Menjalankan inferensi YOLO + ByteTrack untuk menghasilkan daftar objek kelas target beserta `track_id`, `bbox`, dan `centroid`. |
+| **FR-04** | Filtering Engine (`rules.py`) | Mengevaluasi aturan penambatan objek, pemindahan aset/kendaraan, *loitering*, dan *intrusion* secara spasial-temporal serta membersihkan state lama. |
+| **FR-05** | Reporter (`reporter.py`) | Menulis `incidents.csv` secara langsung (*flush*), menyimpan bukti `snapshots/*.jpg`, menampilkan progres `tqdm`, serta menghasilkan `report.html` mandiri dengan pemutar video lokal dan *pre-roll* mundur 5 detik. |
+| **FR-06** | Deduplikasi | Menerapkan jeda *cooldown* per jenis kejadian dan ID objek agar peristiwa yang sama tidak tercatat berulang kali dalam rentang waktu singkat. |
 
 ---
 
-## 6. Non-Functional Requirements & Performance
+## 6. Non-Functional Requirements & Batasan Sistem
 
-- **Memory Footprint:** Konsumsi RAM stabil $< 500\text{ MB}$ sepanjang pemindaian berlangsung.
-- **Throughput:** Kecepatan pemrosesan offline $5\times\text{--}10\times$ lebih cepat dari durasi asli video pada GPU standar.
-- **Maintainability:** Modul terpisah secara tegas per file; tidak ada dependensi melingkar (*no circular imports*).
-- **Fault Tolerance:** Melewati frame yang rusak tanpa menghentikan pemindaian keseluruhan.
+### Non-Functional Requirements
+- **Memory Efficiency:** Pembacaan video bersifat *streaming* per frame dan state tracking dibersihkan berkala lewat mekanisme TTL agar konsumsi memori tetap terkendali sepanjang pemindaian.
+- **Throughput Optimization:** *Frame sampling* (default `3 FPS`) dan *motion gating* menghindari inferensi YOLO pada frame yang statis.
+- **Maintainability:** Pemisahan modul tegas per file tanpa ketergantungan melingkar (*no circular imports*) serta didukung *unit test* pada `tests/`.
+- **Fault Tolerance:** Mendukung penghentian aman via `Ctrl+C` serta menjaga laporan tetap tertulis hingga kejadian terakhir sebelum interupsi.
+
+### Batasan Sistem Saat Ini (Known Limitations)
+1. **Cakupan Kelas Model Pretrained:** `yolov8n.pt` (dataset COCO) belum mencakup kelas khusus seperti `helmet`, sehingga penyaringan tahap MVP berfokus pada `person`, `motorcycle`, `car`, `bicycle`, dan `backpack`. Dukungan kelas `helmet` memerlukan *fine-tuning* model pada pengembangan lanjutan.
+2. **Threshold Berbasis Piksel:** Parameter jarak pada `rules.py` (`80 px`, `150 px`, `40 px`) dan koordinat `restricted_zones` masih menggunakan satuan piksel absolut sehingga sensitif terhadap perubahan resolusi dan sudut kamera.
+3. **Stempel Waktu Relatif Video:** `streamer.py` menghitung timestamp relatif dari awal berkas video (`00:00:00`), sehingga aturan `restricted_hours` pada `INTRUSION` akan membaca awal pemutaran video sebagai jam `00:00:00` apabila belum dihubungkan dengan waktu jam rekaman CCTV sebenarnya.
+4. **Verifikasi Pengguna Tetap Diperlukan:** Pemindahan kendaraan oleh pemilik sah maupun aktivitas parkir normal tetap dapat tercatat sebagai kejadian tersaring (`Indikasi Pencurian` / `Penyusupan Area Terlarang`) dan perlu dikonfirmasi melalui `report.html`.
 
 ---
 
 ## 7. Format Keluaran
 
-### Berkas Log (`hasil_scan/incidents.csv`)
+Lokasi default keluaran berada di `~/Downloads/hasil_scan/` (atau direktori sesuai opsi `-o`/`--output`):
+
+### Berkas Log (`incidents.csv`)
 ```csv
 timestamp,event_type,target_object,target_id,person_id,snapshot_path
-02:14:05,THEFT_REMOVAL,helmet,12,8,hasil_scan/snapshots/02_14_05.jpg
-03:20:11,LOITERING,person,None,15,hasil_scan/snapshots/03_20_11.jpg
-03:22:40,INTRUSION,person,None,15,hasil_scan/snapshots/03_22_40.jpg
+00:01:38,THEFT_REMOVAL,motorcycle,15,17,snapshots/00_01_38_THEFT_REMOVAL_15.jpg
+00:02:15,LOITERING,person,9,9,snapshots/00_02_15_LOITERING_9.jpg
+00:02:42,INTRUSION,person,13,13,snapshots/00_02_42_INTRUSION_13.jpg
 ```
+
+### Dashboard Interaktif (`report.html`)
+- Menampilkan tabel ringkasan kejadian dengan label berbahasa Indonesia (**Indikasi Pencurian**, **Mondar-Mandir Mencurigakan**, **Penyusupan Area Terlarang**) dan pratinjau snapshot ber-embed Base64.
+- Otomatis memuat berkas video lokal yang dipindai (beserta pemilih manual cadangan), dan ketika baris kejadian diklik, pemutar video langsung melompat **5 detik sebelum waktu kejadian** untuk memudahkan peninjauan konteks.
 
 ### Tampilan Terminal
 ```text
-Memulai pemindaian: parkir_malam_cam01.mp4 (Durasi: 24:00:00, FPS: 30)
-Progres: [████████████░░░░░░░░░░░░] 48% | Frame 124000/2592000 | Speed: 145 FPS | ETA: 00:15:20
+[INFO] Memulai TheftTrace AI (i-see-u)
+[INFO] Target: 1 berkas video
+[INFO] Output direktori: C:\Users\<user>\Downloads\hasil_scan
 
-[ALERT - 02:14:05] THEFT: Helm #12 diambil oleh Person #8. Snapshot disimpan.
-[ALERT - 03:20:11] LOITERING: Person #15 mondar-mandir di zona parkir.
+[INFO] Memindai berkas: rekaman_parkir.mp4
+Scanning Video: 100%|██████████████████████████| 326/326 [00:11<00:00, 27.63frame/s]
+
+[ALERT - 00:01:38] THEFT_REMOVAL: Object motorcycle (ID:15) with Person (ID:17). Snapshot saved.
 
 ============================================================
 PEMINDAIAN SELESAI
-Durasi Rekaman   : 24:00:00
-Waktu Pemrosesan : 00:32:15 (Kecepatan rata-rata: ~44x real-time)
-Total Insiden    : 2 Kejadian
-Detail log tersimpan di: hasil_scan/incidents.csv
+Waktu Pemrosesan : 0:00:11
+Total Insiden    : 1 Kejadian
+Detail log tersimpan di: C:\Users\<user>\Downloads\hasil_scan\incidents.csv
 ============================================================
+[INFO] Laporan HTML interaktif berhasil dirender di: C:\Users\<user>\Downloads\hasil_scan\report.html
 ```

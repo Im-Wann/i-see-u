@@ -80,3 +80,33 @@ uv tool upgrade i-see-u
 Untuk menonaktifkan pengecekan otomatis, gunakan flag `--no-update-check` atau set environment variable `ISEEU_NO_UPDATE_CHECK=1`.
 
 > **Catatan Maintainer:** Saat merilis pembaruan, naikkan nilai `version` di `pyproject.toml` lalu buat **GitHub Release** baru (misalnya `v0.2.0`) agar pengguna otomatis mendapat notifikasi.
+
+---
+
+## 🌐 Mode Dashboard Web Lokal (FastAPI + Next.js)
+
+Selain CLI, `i-see-u` kini dilengkapi dashboard web lokal untuk memilih berkas video tanpa upload ulang, melihat progres pemindaian secara *real-time* (SSE), dan melompat mundur 5 detik sebelum momen kejadian.
+
+### Mode Development (2 Terminal)
+
+```bash
+# Terminal 1: Jalankan backend FastAPI (127.0.0.1:8000)
+python web_api.py
+
+# Terminal 2: Jalankan frontend Next.js (localhost:3000)
+cd web
+npm install
+npm run dev
+```
+
+### Mode Demo 1-Port (Single Server)
+
+Build frontend statis sekali, lalu jalankan seluruh aplikasi dari satu server FastAPI di `http://127.0.0.1:8000`:
+
+```bash
+cd web
+npm install
+npm run build
+cd ..
+python web_api.py
+```

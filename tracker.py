@@ -35,7 +35,13 @@ class ObjectTracker:
             }
         ]
         """
-        results = self.model.track(source=frame, persist=True, conf=self.conf_thresh, verbose=False)
+        results = self.model.track(
+            source=frame,
+            persist=True,
+            conf=self.conf_thresh,
+            tracker="bytetrack.yaml",
+            verbose=False,
+        )
         detections = []
         
         if not results or results[0].boxes is None:

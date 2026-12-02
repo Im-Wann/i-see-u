@@ -46,10 +46,12 @@ class CrimeRuleEvaluator:
         "loiter_cooldown_seconds": 60.0,
 
         # --- 3. Intrusion Detection ---
-        # Daftar polygon zona terlarang (setiap polygon berisi daftar titik (x, y))
-        "restricted_zones": [
-            [(100.0, 100.0), (300.0, 100.0), (300.0, 300.0), (100.0, 300.0)]
-        ],
+        # Daftar polygon zona terlarang (setiap polygon berisi daftar titik (x, y)).
+        # Default kosong: zona harus dikonfigurasi sesuai sudut kamera agar tidak memicu false positive.
+        "restricted_zones": [],
+        # Jam awal perekaman CCTV sebenarnya (format "HH:MM:SS"), opsional.
+        # Digunakan untuk menggeser stempel waktu relatif video (00:00:00+) ke jam dinding nyata.
+        "video_start_time": None,
         # Jam terlarang (format "HH:MM:SS" atau "HH:MM")
         # Default: 22:00:00 malam sampai 05:00:00 pagi
         "restricted_hours": {
@@ -424,10 +426,16 @@ class CrimeRuleEvaluator:
         restricted_zones = self.config.get("restricted_zones", [])
         cooldown = self.config.get("intrusion_cooldown_seconds", 60.0)
 
-        if not self._is_within_restricted_hours(current_time, restricted_hours):
+        if not restricted_zones:
             return events
 
-        if not restricted_zones:
+        effective_clock_time = current_time
+        video_start_time = self.config.get("video_start_time")
+        if video_start_time:
+            start_offset = self._parse_timestamp(video_start_time)
+            effective_clock_time = (start_offset + current_time) % 86400.0
+
+        if not self._is_within_restricted_hours(effective_clock_time, restricted_hours):
             return events
 
         for person in persons:

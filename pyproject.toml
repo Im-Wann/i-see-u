@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "i-see-u"
 version = "0.1.0"
-description = "TheftTrace AI (i-see-u) - CLI berbasis Computer Vision untuk mendeteksi pencurian dan anomali pada rekaman CCTV"
+description = "i-see-u - CLI & Dashboard Web Lokal Penyaring Rekaman CCTV"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
@@ -13,16 +13,20 @@ dependencies = [
     "opencv-python>=4.9.0",
     "numpy>=1.26.0",
     "tqdm>=4.66.0",
+    "lap>=0.5.12",
+    "fastapi>=0.115.0",
+    "uvicorn>=0.30.0",
 ]
 
 [project.scripts]
 i-see-u = "main:main"
 iseeu = "main:main"
+i-see-u-web = "web_api:run_server"
 
 [project.urls]
 Homepage = "https://github.com/Im-Wann/i-see-u"
 Repository = "https://github.com/Im-Wann/i-see-u"
 
 [tool.setuptools]
-py-modules = ["main", "streamer", "tracker", "rules", "reporter"]
+py-modules = ["main", "streamer", "tracker", "rules", "reporter", "web_api"]
 packages = []

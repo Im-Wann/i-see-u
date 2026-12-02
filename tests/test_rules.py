@@ -146,6 +146,33 @@ class TestCrimeRuleEvaluator(unittest.TestCase):
         self.assertNotIn(1, evaluator.last_seen, "Objek 1 harus dibersihkan oleh TTL cleaner")
         self.assertIn(2, evaluator.last_seen, "Objek 2 harus tetap ada karena masih aktif")
 
+    def test_default_config_no_false_intrusion(self):
+        """Konfigurasi default (tanpa restricted_zones) tidak boleh memicu INTRUSION palsu."""
+        evaluator = CrimeRuleEvaluator()
+        person = [{"track_id": 99, "class_name": "person", "bbox": [180, 180, 220, 260], "centroid": (200, 220)}]
+        self.assertEqual(evaluator.evaluate(person, "00:00:30"), [])
+
+    def test_intrusion_with_video_start_time_offset(self):
+        """video_start_time menggeser stempel waktu relatif video ke jam dinding sebenarnya."""
+        zone = [[(100.0, 100.0), (300.0, 100.0), (300.0, 300.0), (100.0, 300.0)]]
+        inside_person = [{"track_id": 99, "class_name": "person", "bbox": [180, 180, 220, 260], "centroid": (200, 220)}]
+
+        day_eval = CrimeRuleEvaluator(config={
+            "restricted_zones": zone,
+            "restricted_hours": {"start": "22:00:00", "end": "05:00:00"},
+            "video_start_time": "14:00:00",
+        })
+        self.assertEqual(day_eval.evaluate(inside_person, "00:01:30"), [])
+
+        night_eval = CrimeRuleEvaluator(config={
+            "restricted_zones": zone,
+            "restricted_hours": {"start": "22:00:00", "end": "05:00:00"},
+            "video_start_time": "23:00:00",
+        })
+        events = night_eval.evaluate(inside_person, "00:01:30")
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["event_type"], "INTRUSION")
+
 
 if __name__ == "__main__":
     unittest.main()
