@@ -44,6 +44,14 @@ def resolve_model_path(model_arg: str | None) -> str:
     return os.path.join(_get_cache_dir(), DEFAULT_MODEL_NAME)
 
 
+def resolve_output_dir(output_arg: str | None) -> str:
+    """Menentukan direktori output hasil scan dengan default ~/Downloads/hasil_scan."""
+    if output_arg:
+        return output_arg
+
+    return os.path.join(os.path.expanduser("~"), "Downloads", "hasil_scan")
+
+
 def _parse_version(version_str: str) -> tuple[int, ...]:
     """Mengurai string versi (mis. 'v0.2.0' atau '0.1.10') menjadi tuple integer."""
     if not isinstance(version_str, str):
@@ -252,8 +260,8 @@ def build_parser() -> argparse.ArgumentParser:
         "-o",
         "--output",
         type=str,
-        default="./hasil_scan",
-        help="Direktori penyimpanan hasil output dan snapshot",
+        default=None,
+        help="Direktori penyimpanan hasil output, snapshot, dan report.html (default: ~/Downloads/hasil_scan)",
     )
     parser.add_argument(
         "--conf",
@@ -308,6 +316,7 @@ def main():
         sys.exit(1)
 
     model_path = resolve_model_path(args.model)
+    output_dir = resolve_output_dir(args.output)
 
     update_state: dict[str, dict | None] = {"info": None}
     update_thread: threading.Thread | None = None
@@ -329,7 +338,7 @@ def main():
 
     print("[INFO] Memulai TheftTrace AI (i-see-u)")
     print(f"[INFO] Target: {len(video_files)} berkas video")
-    print(f"[INFO] Output direktori: {args.output}")
+    print(f"[INFO] Output direktori: {output_dir}")
 
     # Hitung total frames yang akan diproses (setelah downsampling FPS) untuk progress bar
     total_frames = 0
@@ -347,10 +356,15 @@ def main():
     try:
         tracker = ObjectTracker(model_path=model_path, conf_thresh=args.conf)
         evaluator = CrimeRuleEvaluator()
-        reporter = IncidentReporter(output_dir=args.output, total_frames=total_frames)
+        reporter = IncidentReporter(
+            output_dir=output_dir,
+            total_frames=total_frames,
+            video_sources=video_files,
+        )
 
         for vf in video_files:
             print(f"\n[INFO] Memindai berkas: {os.path.basename(vf)}")
+            reporter.set_current_video(vf)
             for frame_idx, timestamp_str, frame, has_motion in stream_frames(vf, sample_fps=args.fps):
                 reporter.update_progress(frame_idx)
 

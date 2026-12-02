@@ -1,5 +1,6 @@
 import json
 import os
+from pathlib import Path
 import sys
 import tempfile
 import unittest
@@ -7,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import main
+from reporter import IncidentReporter
 from tests.mock_data import MOCK_FRAME, MOCK_INCIDENT
 
 
@@ -26,7 +28,7 @@ class TestCLIAndHelpers(unittest.TestCase):
         self.assertIsNone(args.video)
         self.assertIsNone(args.input_dir)
         self.assertIsNone(args.model)
-        self.assertEqual(args.output, "./hasil_scan")
+        self.assertIsNone(args.output)
         self.assertEqual(args.conf, 0.25)
         self.assertEqual(args.fps, 3)
 
@@ -75,6 +77,63 @@ class TestCLIAndHelpers(unittest.TestCase):
                 self.assertEqual(main.resolve_model_path(None), "yolov8n.pt")
             finally:
                 os.chdir(orig_cwd)
+
+    def test_resolve_output_dir_explicit_and_downloads_default(self):
+        self.assertEqual(main.resolve_output_dir("./custom_out"), "./custom_out")
+
+        with tempfile.TemporaryDirectory() as home_dir:
+            with patch("main.os.path.expanduser", return_value=home_dir):
+                expected = os.path.join(home_dir, "Downloads", "hasil_scan")
+                self.assertEqual(main.resolve_output_dir(None), expected)
+
+
+class TestStandaloneHtmlReport(unittest.TestCase):
+    def test_report_html_embeds_base64_and_keeps_csv_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            reporter = IncidentReporter(output_dir=tmpdir, total_frames=1)
+            snapshot_path = reporter.record_incident(MOCK_INCIDENT, MOCK_FRAME)
+            reporter.finish_summary()
+
+            self.assertTrue(os.path.isfile(snapshot_path))
+
+            html_path = os.path.join(tmpdir, "report.html")
+            self.assertTrue(os.path.isfile(html_path))
+            with open(html_path, "r", encoding="utf-8") as f:
+                html_content = f.read()
+            self.assertIn("data:image/jpeg;base64,", html_content)
+
+            csv_path = os.path.join(tmpdir, "incidents.csv")
+            self.assertTrue(os.path.isfile(csv_path))
+            with open(csv_path, "r", encoding="utf-8") as f:
+                csv_content = f.read()
+            self.assertIn("snapshots", csv_content)
+
+    def test_report_html_autoloads_video_uri_and_keeps_manual_picker(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            video_path = os.path.join(tmpdir, "cctv parkir 01.mp4")
+            with open(video_path, "wb") as f:
+                f.write(b"")
+
+            out_dir = os.path.join(tmpdir, "out")
+            reporter = IncidentReporter(
+                output_dir=out_dir,
+                total_frames=1,
+                video_sources=[video_path],
+            )
+            reporter.set_current_video(video_path)
+            reporter.record_incident(MOCK_INCIDENT, MOCK_FRAME)
+            reporter.finish_summary()
+
+            html_path = os.path.join(out_dir, "report.html")
+            with open(html_path, "r", encoding="utf-8") as f:
+                html_content = f.read()
+
+            expected_uri = Path(os.path.abspath(video_path)).as_uri()
+            self.assertIn("cctv%20parkir%2001.mp4", expected_uri)
+            self.assertIn(expected_uri, html_content)
+            self.assertIn('id="videoFilePicker"', html_content)
+            self.assertIn('id="videoStatus"', html_content)
+            self.assertIn("data:image/jpeg;base64,", html_content)
 
 
 class TestUpdateCheckerAndSelfUpdate(unittest.TestCase):

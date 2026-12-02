@@ -56,7 +56,9 @@ i-see-u ./folder_rekaman/
 i-see-u rekaman_cctv.mp4 -o ./hasil_scan --fps 3 --conf 0.25
 ```
 
-> **Catatan:** Model default (`yolov8n.pt`) akan diunduh otomatis satu kali dan disimpan di `~/.cache/i-see-u/yolov8n.pt`. Flag lama (`--video`, `--input-dir`) serta alur pengembangan lokal (`git clone https://github.com/Im-Wann/i-see-u.git && cd i-see-u && pip install -e .`) tetap didukung penuh.
+> **Catatan:**
+> - Secara default, seluruh hasil pemindaian (`report.html`, `incidents.csv`, dan folder `snapshots/`) disimpan di `~/Downloads/hasil_scan` (bisa diubah dengan `-o`). Berkas `report.html` sudah mandiri (snapshot disematkan sebagai Base64) dan otomatis memuat video lokal yang dipindai saat dibuka, sambil tetap menyediakan pemilih file manual sebagai cadangan jika video dipindah atau dibuka di perangkat lain.
+> - Model default (`yolov8n.pt`) akan diunduh otomatis satu kali dan disimpan di `~/.cache/i-see-u/yolov8n.pt`. Flag lama (`--video`, `--input-dir`) serta alur pengembangan lokal (`git clone https://github.com/Im-Wann/i-see-u.git && cd i-see-u && pip install -e .`) tetap didukung penuh.
 
 ### 3. Pembaruan (Update)
 

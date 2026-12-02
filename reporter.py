@@ -1,11 +1,16 @@
-import os
+import base64
 import csv
+import html
+import json
+import os
+from datetime import datetime
+from pathlib import Path
+
 import cv2
 from tqdm import tqdm
-from datetime import datetime
 
 class IncidentReporter:
-    def __init__(self, output_dir: str = "./hasil_scan", total_frames: int = 0):
+    def __init__(self, output_dir: str = "./hasil_scan", total_frames: int = 0, video_sources: list[str] | None = None):
         self.output_dir = output_dir
         self.snapshots_dir = os.path.join(output_dir, "snapshots")
         os.makedirs(self.snapshots_dir, exist_ok=True)
@@ -24,6 +29,33 @@ class IncidentReporter:
         self.pbar = tqdm(total=total_frames, desc="Scanning Video", unit="frame") if total_frames > 0 else None
         self.incidents_collected = []
         self.start_time = datetime.now()
+        self.video_sources: list[str] = [os.path.abspath(v) for v in (video_sources or []) if v]
+        self.current_video_source: str | None = self.video_sources[0] if self.video_sources else None
+
+    def set_current_video(self, video_path: str | None) -> None:
+        if not video_path:
+            return
+        abs_path = os.path.abspath(video_path)
+        self.current_video_source = abs_path
+        if abs_path not in self.video_sources:
+            self.video_sources.append(abs_path)
+
+    @staticmethod
+    def _path_to_file_uri(video_path: str | None) -> str | None:
+        if not video_path:
+            return None
+        return Path(os.path.abspath(video_path)).as_uri()
+
+    @staticmethod
+    def _encode_snapshot_data_uri(snapshot_path: str) -> str | None:
+        if not os.path.isfile(snapshot_path):
+            return None
+        try:
+            with open(snapshot_path, "rb") as f:
+                encoded = base64.b64encode(f.read()).decode("ascii")
+            return f"data:image/jpeg;base64,{encoded}"
+        except OSError:
+            return None
 
     def update_progress(self, current_frame_idx: int):
         if self.pbar:
@@ -56,7 +88,8 @@ class IncidentReporter:
             cv2.imwrite(snapshot_path, annotated_frame)
 
         relative_snapshot_path = os.path.join("snapshots", snapshot_filename)
-        
+        snapshot_data_uri = self._encode_snapshot_data_uri(snapshot_path) if frame is not None else None
+
         # Write to CSV immediately and flush
         self.csv_writer.writerow([
             timestamp, event_type, target_object, target_id, person_id, relative_snapshot_path
@@ -64,13 +97,17 @@ class IncidentReporter:
         self.csv_file.flush()
 
         # Collect for HTML report summary
+        video_uri = self._path_to_file_uri(self.current_video_source)
         incident_record = {
             "timestamp": timestamp,
             "event_type": event_type,
             "target_object": target_object,
             "target_id": target_id,
             "person_id": person_id,
-            "snapshot_path": relative_snapshot_path.replace("\\", "/")
+            "snapshot_path": relative_snapshot_path.replace("\\", "/"),
+            "snapshot_src": snapshot_data_uri or relative_snapshot_path.replace("\\", "/"),
+            "video_uri": video_uri,
+            "video_name": os.path.basename(self.current_video_source) if self.current_video_source else "",
         }
         self.incidents_collected.append(incident_record)
 
@@ -99,7 +136,32 @@ class IncidentReporter:
 
     def _generate_html_report(self):
         html_path = os.path.join(self.output_dir, "report.html")
-        
+
+        auto_videos = [
+            {
+                "name": os.path.basename(p),
+                "path": p,
+                "uri": self._path_to_file_uri(p),
+            }
+            for p in self.video_sources
+        ]
+        auto_videos_json = json.dumps(auto_videos).replace("</", "<\\/")
+
+        video_selector_html = ""
+        if len(auto_videos) > 1:
+            options_html = "".join(
+                f'<option value="{html.escape(v["uri"] or "", quote=True)}">{html.escape(v["name"])}</option>'
+                for v in auto_videos
+            )
+            video_selector_html = f"""
+                <div class="mb-3">
+                    <label for="videoSourceSelect" class="block text-xs text-gray-300 mb-1">Segmen Video Terdeteksi:</label>
+                    <select id="videoSourceSelect" class="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-sm text-gray-200">
+                        {options_html}
+                    </select>
+                </div>
+            """
+
         # Build rows for incidents table
         rows_html = ""
         for inc in self.incidents_collected:
@@ -110,15 +172,17 @@ class IncidentReporter:
                 seconds = int(parts[0]) * 3600 + int(parts[1]) * 60 + float(parts[2])
             elif len(parts) == 2:
                 seconds = int(parts[0]) * 60 + float(parts[1])
-            
+
+            img_src = inc.get("snapshot_src") or inc["snapshot_path"]
+            video_uri_attr = html.escape(inc.get("video_uri") or "", quote=True)
             rows_html += f"""
-            <tr class="border-b hover:bg-gray-100 cursor-pointer transition" onclick="seekVideo({seconds})">
+            <tr class="border-b hover:bg-gray-100 cursor-pointer transition" data-video-uri="{video_uri_attr}" onclick="seekVideo({seconds}, this.dataset.videoUri)">
                 <td class="py-3 px-4 font-mono text-sm text-red-600 font-bold">{inc['timestamp']}</td>
                 <td class="py-3 px-4 font-semibold text-gray-800">{inc['event_type']}</td>
                 <td class="py-3 px-4 text-gray-600">{inc['target_object']} (ID: {inc['target_id']})</td>
                 <td class="py-3 px-4 text-gray-600">Person ID: {inc['person_id']}</td>
                 <td class="py-3 px-4">
-                    <img src="{inc['snapshot_path']}" alt="Snapshot" class="w-24 h-14 object-cover rounded shadow border">
+                    <img src="{img_src}" alt="Snapshot" class="w-24 h-14 object-cover rounded shadow border">
                 </td>
             </tr>
             """
@@ -152,6 +216,8 @@ class IncidentReporter:
             <!-- Video Player Panel -->
             <div class="lg:col-span-1 bg-gray-800 p-4 rounded-xl shadow-2xl border border-gray-700">
                 <h2 class="text-lg font-bold mb-3 text-gray-200">Pemutar Rekaman CCTV</h2>
+                {video_selector_html}
+                <div id="videoStatus" class="hidden text-xs rounded-lg px-3 py-2 mb-3 border"></div>
                 <div class="mb-4">
                     <input type="file" id="videoFilePicker" accept="video/*" class="block w-full text-sm text-gray-400
                         file:mr-4 file:py-2 file:px-4
@@ -159,7 +225,7 @@ class IncidentReporter:
                         file:text-sm file:font-semibold
                         file:bg-red-600 file:text-white
                         hover:file:bg-red-750 cursor-pointer">
-                    <p class="text-xs text-gray-400 mt-1">Pilih berkas video CCTV lokal untuk diputar bersama laporan.</p>
+                    <p class="text-xs text-gray-400 mt-1">Opsional (fallback): pilih video manual jika video otomatis tidak termuat atau dipindahkan.</p>
                 </div>
                 <div class="aspect-video bg-black rounded-lg overflow-hidden relative flex items-center justify-center border border-gray-900">
                     <video id="cctvPlayer" controls class="w-full h-full object-contain">
@@ -194,22 +260,116 @@ class IncidentReporter:
     <script>
         const videoPlayer = document.getElementById('cctvPlayer');
         const videoFilePicker = document.getElementById('videoFilePicker');
+        const videoStatus = document.getElementById('videoStatus');
+        const videoSourceSelect = document.getElementById('videoSourceSelect');
+        const autoVideos = {auto_videos_json};
+
+        let currentAutoUri = null;
+        let isManualVideo = false;
+        let videoLoadError = false;
+
+        function setStatus(message, type) {{
+            if (!videoStatus) return;
+            videoStatus.classList.remove(
+                'hidden',
+                'bg-emerald-950', 'border-emerald-700', 'text-emerald-200',
+                'bg-amber-950', 'border-amber-700', 'text-amber-200',
+                'bg-sky-950', 'border-sky-700', 'text-sky-200'
+            );
+            if (type === 'success') {{
+                videoStatus.classList.add('bg-emerald-950', 'border-emerald-700', 'text-emerald-200');
+            }} else if (type === 'warning') {{
+                videoStatus.classList.add('bg-amber-950', 'border-amber-700', 'text-amber-200');
+            }} else {{
+                videoStatus.classList.add('bg-sky-950', 'border-sky-700', 'text-sky-200');
+            }}
+            videoStatus.textContent = message;
+        }}
+
+        function getVideoNameByUri(uri) {{
+            const found = autoVideos.find(v => v.uri === uri);
+            return found ? found.name : 'rekaman CCTV';
+        }}
+
+        function loadAutoVideo(uri) {{
+            if (!uri) return;
+            isManualVideo = false;
+            videoLoadError = false;
+            currentAutoUri = uri;
+            videoPlayer.src = uri;
+            if (videoSourceSelect && videoSourceSelect.value !== uri) {{
+                videoSourceSelect.value = uri;
+            }}
+        }}
+
+        videoPlayer.addEventListener('loadedmetadata', function() {{
+            videoLoadError = false;
+            if (!isManualVideo && currentAutoUri) {{
+                setStatus('Video dimuat otomatis: ' + getVideoNameByUri(currentAutoUri), 'success');
+            }}
+        }});
+
+        videoPlayer.addEventListener('error', function() {{
+            if (!isManualVideo && currentAutoUri) {{
+                videoLoadError = true;
+                setStatus(
+                    'Video "' + getVideoNameByUri(currentAutoUri) + '" gagal dimuat otomatis (mungkin dipindah/dihapus, codec tidak didukung, atau dibatasi browser). Silakan pilih video secara manual di bawah.',
+                    'warning'
+                );
+            }}
+        }});
+
+        if (videoSourceSelect) {{
+            videoSourceSelect.addEventListener('change', function(event) {{
+                loadAutoVideo(event.target.value);
+            }});
+        }}
+
+        if (autoVideos.length > 0 && autoVideos[0].uri) {{
+            loadAutoVideo(autoVideos[0].uri);
+        }}
 
         videoFilePicker.addEventListener('change', function(event) {{
             const file = event.target.files[0];
             if (file) {{
+                isManualVideo = true;
+                videoLoadError = false;
+                currentAutoUri = null;
                 const fileURL = URL.createObjectURL(file);
                 videoPlayer.src = fileURL;
+                setStatus('Video dipilih manual: ' + file.name, 'info');
             }}
         }});
 
-        function seekVideo(seconds) {{
-            if (!videoPlayer.src || videoPlayer.src === window.location.href) {{
-                alert('Silakan pilih berkas video CCTV lokal terlebih dahulu melalui tombol pemilih di panel kiri.');
+        function seekVideo(seconds, targetUri) {{
+            if (!isManualVideo && targetUri && targetUri !== currentAutoUri) {{
+                loadAutoVideo(targetUri);
+                const onLoaded = function() {{
+                    videoPlayer.removeEventListener('loadedmetadata', onLoaded);
+                    videoPlayer.currentTime = seconds;
+                    videoPlayer.play();
+                }};
+                videoPlayer.addEventListener('loadedmetadata', onLoaded);
+                window.scrollTo({{ top: 0, behavior: 'smooth' }});
                 return;
             }}
-            videoPlayer.currentTime = seconds;
-            videoPlayer.play();
+
+            if (!videoPlayer.getAttribute('src') || videoLoadError) {{
+                alert('Video belum termuat. Silakan pilih berkas video CCTV lokal secara manual melalui tombol pemilih di panel kiri.');
+                return;
+            }}
+
+            if (videoPlayer.readyState >= 1) {{
+                videoPlayer.currentTime = seconds;
+                videoPlayer.play();
+            }} else {{
+                const onLoaded = function() {{
+                    videoPlayer.removeEventListener('loadedmetadata', onLoaded);
+                    videoPlayer.currentTime = seconds;
+                    videoPlayer.play();
+                }};
+                videoPlayer.addEventListener('loadedmetadata', onLoaded);
+            }}
             window.scrollTo({{ top: 0, behavior: 'smooth' }});
         }}
     </script>
@@ -219,4 +379,4 @@ class IncidentReporter:
 
         with open(html_path, "w", encoding="utf-8") as f:
             f.write(html_content)
-        print(f"[INFO] Laporan HTML interaktif berhasil dirender di: {html_path}")
+        print(f"[INFO] Laporan HTML interaktif berhasil dirender di: {os.path.abspath(html_path)}")
