@@ -4,3 +4,6 @@ __pycache__/
 *.pt
 hasil_scan/
 .venv/
+*.egg-info/
+build/
+dist/

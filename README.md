@@ -26,14 +26,55 @@ Sistem *command-line interface* (CLI) cerdas berbasis Computer Vision untuk mend
 
 ## 🚀 Alur Kerja Cepat (Quick Start)
 
+### 1. Instalasi (1 Perintah, Tanpa Clone)
+
+Install langsung sebagai CLI tool dari GitHub:
+
 ```bash
-# 1. Clone repository
-git clone https://github.com/Im-Wann/i-see-u.git
-cd i-see-u
-
-# 2. Install dependensi
-pip install -r requirements.txt
-
-# 3. Jalankan pemindaian video CCTV
-python main.py --video "path/to/cctv_recording.mp4" --output "./hasil_scan"
+pip install git+https://github.com/Im-Wann/i-see-u.git
 ```
+
+Atau secara terisolasi menggunakan [`uv`](https://docs.astral.sh/uv/) / `pipx`:
+
+```bash
+uv tool install git+https://github.com/Im-Wann/i-see-u.git
+# atau: pipx install git+https://github.com/Im-Wann/i-see-u.git
+```
+
+### 2. Jalankan Pemindaian
+
+Setelah terpasang, perintah `i-see-u` (atau alias singkat `iseeu`) bisa dijalankan dari direktori mana saja:
+
+```bash
+# Pindai satu berkas video
+i-see-u rekaman_cctv.mp4
+
+# Pindai seluruh video dalam satu folder
+i-see-u ./folder_rekaman/
+
+# Dengan opsi kustom (output, fps sampling, confidence threshold)
+i-see-u rekaman_cctv.mp4 -o ./hasil_scan --fps 3 --conf 0.25
+```
+
+> **Catatan:** Model default (`yolov8n.pt`) akan diunduh otomatis satu kali dan disimpan di `~/.cache/i-see-u/yolov8n.pt`. Flag lama (`--video`, `--input-dir`) serta alur pengembangan lokal (`git clone https://github.com/Im-Wann/i-see-u.git && cd i-see-u && pip install -e .`) tetap didukung penuh.
+
+### 3. Pembaruan (Update)
+
+`i-see-u` memeriksa pembaruan dari **GitHub Releases** secara otomatis di latar belakang (di-cache 24 jam dan aman saat offline). Jika tersedia versi baru, notifikasi akan muncul setelah pemindaian selesai.
+
+Untuk memperbarui ke versi terbaru:
+
+```bash
+i-see-u --update
+```
+
+Jika diinstal lewat `uv` atau `pipx`, gunakan:
+
+```bash
+uv tool upgrade i-see-u
+# atau: pipx upgrade i-see-u
+```
+
+Untuk menonaktifkan pengecekan otomatis, gunakan flag `--no-update-check` atau set environment variable `ISEEU_NO_UPDATE_CHECK=1`.
+
+> **Catatan Maintainer:** Saat merilis pembaruan, naikkan nilai `version` di `pyproject.toml` lalu buat **GitHub Release** baru (misalnya `v0.2.0`) agar pengguna otomatis mendapat notifikasi.

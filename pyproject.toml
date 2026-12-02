@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "i-see-u"
+version = "0.1.0"
+description = "TheftTrace AI (i-see-u) - CLI berbasis Computer Vision untuk mendeteksi pencurian dan anomali pada rekaman CCTV"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "ultralytics>=8.2.0",
+    "opencv-python>=4.9.0",
+    "numpy>=1.26.0",
+    "tqdm>=4.66.0",
+]
+
+[project.scripts]
+i-see-u = "main:main"
+iseeu = "main:main"
+
+[project.urls]
+Homepage = "https://github.com/Im-Wann/i-see-u"
+Repository = "https://github.com/Im-Wann/i-see-u"
+
+[tool.setuptools]
+py-modules = ["main", "streamer", "tracker", "rules", "reporter"]
+packages = []
